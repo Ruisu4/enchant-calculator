@@ -100,11 +100,48 @@ export class Registry {
     return this.names.get(itemId) ?? titleCase(itemId);
   }
 
-  /** Items with at least one applicable enchantment, sorted by name. */
-  itemList() {
-    return [...this.items.keys()]
-      .map((id) => ({ id, name: this.nameOf(id) }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+  /** Display name for a picked item: its group's name ("Sword"), or the item's own name. */
+  labelOf(itemId) {
+    if (itemId === BOOK) return "Enchanted Book";
+    return this.groupOf(itemId)?.name ?? this.nameOf(itemId);
+  }
+
+  /**
+   * Items grouped by the exact set of enchantments they accept, sorted by name.
+   * Material doesn't matter in an anvil, so all swords that take the same enchantments
+   * become one "Sword" entry. Returns [{id, name, members: [{id, name}]}], where id is
+   * the first member (any member gives the same enchantments).
+   */
+  itemGroups() {
+    if (this._groups) return this._groups;
+    const bySet = new Map();
+    for (const [id, enchants] of this.items) {
+      const key = [...new Set(enchants)].sort().join("|");
+      if (!bySet.has(key)) bySet.set(key, []);
+      bySet.get(key).push({ id, name: this.nameOf(id) });
+    }
+    const groups = [...bySet.values()].map((members) => {
+      members.sort((a, b) => a.name.localeCompare(b.name));
+      return { id: members[0].id, name: groupName(members), members };
+    });
+    // Two different groups can end up with the same name (say, modded swords that take
+    // extra enchantments). Tell them apart by the mods their items come from.
+    const counts = new Map();
+    for (const g of groups) counts.set(g.name, (counts.get(g.name) ?? 0) + 1);
+    for (const g of groups) {
+      if (counts.get(g.name) < 2) continue;
+      const spaces = [...new Set(g.members.map((m) => m.id.split(":")[0]))];
+      if (!(spaces.length === 1 && spaces[0] === "minecraft")) {
+        g.name += ` (${spaces.filter((s) => s !== "minecraft").slice(0, 2).join(", ")})`;
+      }
+    }
+    this._groups = groups.sort((a, b) => a.name.localeCompare(b.name));
+    return this._groups;
+  }
+
+  /** The group an item belongs to. */
+  groupOf(itemId) {
+    return this.itemGroups().find((g) => g.members.some((m) => m.id === itemId)) ?? null;
   }
 
   /** Enchantments for an item: {sure: [...], unsure: [...]} (unsure = items couldn't be worked out). */
@@ -128,6 +165,37 @@ export class Registry {
     for (const e of this.enchantments.values()) e.missingTags.forEach((t) => out.add(t));
     return [...out];
   }
+}
+
+// "Diamond Sword", "Iron Sword", "Wooden Sword" -> "Sword". Falls back to the most common
+// last word (helmets plus the turtle shell -> "Helmet"), then to "First item +N".
+function groupName(members) {
+  if (members.length === 1) return members[0].name;
+  const words = members.map((m) => m.name.split(/\s+/));
+  const shared = [];
+  for (let i = 1; ; i++) {
+    const w = words[0].at(-i);
+    if (!w || !words.every((ws) => ws.at(-i)?.toLowerCase() === w.toLowerCase())) break;
+    shared.unshift(w);
+  }
+  if (shared.length && shared.length < Math.max(...words.map((w) => w.length))) return shared.join(" ");
+  const last = new Map();
+  for (const ws of words) last.set(ws.at(-1), (last.get(ws.at(-1)) ?? 0) + 1);
+  const ranked = [...last.entries()].sort((a, b) => b[1] - a[1]);
+  const [top, n] = ranked[0];
+  if (n >= 2 && n * 2 >= members.length) return top;
+  // A few kinds of tool that take the same enchantments: "Hoe / Pickaxe / Shovel"
+  if (ranked.length <= 3 && ranked.every(([, c]) => c >= 2)) {
+    return ranked.map(([w]) => w).sort().join(" / ");
+  }
+  // Mostly a few kinds plus odds and ends: "Hoe / Pickaxe / Shovel & more"
+  const main = ranked.slice(0, 3).filter(([, c]) => c >= 2);
+  if (main.length && main.reduce((s, [, c]) => s + c, 0) >= members.length * 0.6) {
+    return `${main.map(([w]) => w).sort().join(" / ")} & more`;
+  }
+  // A mixed bag: name the two shortest (usually the most recognisable)
+  const short = [...members].sort((a, b) => a.name.length - b.name.length);
+  return `${short[0].name}, ${short[1].name}${members.length > 2 ? ` +${members.length - 2}` : ""}`;
 }
 
 function mergeTags(target, tags) {
