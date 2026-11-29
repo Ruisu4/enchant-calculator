@@ -3,7 +3,7 @@ import { Zip, UrlSource, BlobSource, decodeText } from "./zip.js";
 import { cacheGet, cacheSet } from "./cache.js";
 
 const API = "https://api.modrinth.com/v2";
-const PARSER = "v3"; // bump when the parsed shape changes, so old cache entries are ignored
+const PARSER = "v4"; // bump when the parsed shape changes, so old cache entries are ignored
 
 export const LOADERS = [
   { id: "fabric", name: "Fabric" },
@@ -109,7 +109,9 @@ export async function parseZip(zip) {
     }
   }
   const lang = {};
-  if (Object.keys(raw).length || ids.size) {
+  // Enchantment Descriptions (namespace "enchdesc") ships descriptions for other mods' enchantments
+  const describesOthers = langs.some((l) => l.name.includes("assets/enchdesc/"));
+  if (Object.keys(raw).length || ids.size || describesOthers) {
     for (const { zip: z, name } of langs) {
       const text = await z.readText(name).catch(() => null);
       Object.assign(lang, parseJson(text ?? "") ?? {});
@@ -117,13 +119,21 @@ export async function parseZip(zip) {
   }
 
   for (const [id, e] of Object.entries(raw)) {
+    const key = e.description?.translate ?? `enchantment.${id.replace(":", ".")}`;
     out.enchantments[id] = {
-      name: componentText(e.description, lang) ?? lang[`enchantment.${id.replace(":", ".")}`] ?? null,
+      name: componentText(e.description, lang) ?? lang[key] ?? null,
+      desc: lang[`${key}.desc`] ?? lang[`${key}.description`] ?? null,
       max: e.max_level,
       cost: e.anvil_cost ?? 1,
       supported: e.supported_items ?? [],
       exclusive: e.exclusive_set ?? null,
     };
+  }
+  // Descriptions in this jar for enchantments from anywhere (vanilla or other mods)
+  out.descriptions = {};
+  for (const [key, text] of Object.entries(lang)) {
+    const m = /^enchantment\.([a-z0-9_-]+)\.([a-z0-9_./-]+?)\.desc(?:ription)?$/.exec(key);
+    if (m && typeof text === "string") out.descriptions[`${m[1]}:${m[2]}`] = text;
   }
   for (const id of ids) {
     const [ns, path] = id.split(":");
