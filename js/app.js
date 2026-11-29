@@ -1,5 +1,8 @@
 import { Registry, BOOK } from "./registry.js";
-import { searchMods, findFile, loadPack, LOADERS } from "./modrinth.js";
+import {
+  searchMods, searchModpacks, findFile, findModpackFile, loadPack, readModpack, describeFiles,
+  loadOverride, pool, LOADERS,
+} from "./modrinth.js";
 import { toSteps, bookMultiplier, MAX_BOOKS } from "./optimizer.js";
 
 const $ = (s) => document.querySelector(s);
@@ -32,7 +35,11 @@ const state = {
   version: null,
   loader: store.get("loader", "fabric"),
   mods: store.get("mods", []), // [{id, slug, title, icon}]
-  status: new Map(), // project id -> {kind, progress, pack, count, versionNumber, message}
+  status: new Map(), // project id -> {kind, pack, count, versionNumber, message}
+  searchMode: "mods", // or "packs"
+  modpack: store.get("modpack", null), // {title, icon, slug, version, mcVersion, loader, mods: [...]}
+  packZip: null, // the open .mrpack, kept for reading bundled jars this session
+  packState: null, // {kind, done, total, packs: [], failed: [], message}
   common: null, // {kind, pack}
   vanilla: null,
   registry: null,
@@ -70,8 +77,10 @@ async function loadVersion() {
   state.vanilla = vanilla;
   state.common = null;
   state.status.clear();
+  state.packState = null;
   rebuild();
   state.mods.forEach((m) => loadMod(m, token));
+  if (packActive()) loadModpack(token);
 }
 
 async function loadMod(mod, token = state.loadToken) {
@@ -80,18 +89,15 @@ async function loadMod(mod, token = state.loadToken) {
     state.status.set(mod.id, s);
     renderMods();
   };
-  set({ kind: "loading", progress: 0 });
+  set({ kind: "loading" });
   try {
     const file = await findFile(mod.id, state.version, state.loader);
     if (!file) {
       const loader = LOADERS.find((l) => l.id === state.loader).name;
       return set({ kind: "none", message: `No ${state.version}${state.loader === "any" ? "" : " " + loader} version` });
     }
-    const pack = await loadPack(file, mod.title, (p) => set({ kind: "loading", progress: p }));
-    const count = Object.keys(pack.enchantments).length;
-    // Mods can also change rules without adding enchantments, e.g. by editing conflict tags
-    const tagChanges = Object.keys(pack.enchantmentTags).length +
-      Object.keys(pack.itemTags).filter((t) => t.startsWith("minecraft:enchantable/")).length;
+    const pack = await loadPack(file, mod.title);
+    const { count, tagChanges } = summarize(pack);
     set({
       kind: count || tagChanges ? "ready" : "empty",
       pack,
@@ -104,6 +110,155 @@ async function loadMod(mod, token = state.loadToken) {
   } catch (err) {
     set({ kind: "error", message: err.message || "Couldn't load this mod" });
   }
+}
+
+// What a parsed mod changes: new enchantments, and tag edits that change the rules
+// (conflict groups, or which items can take which enchantments).
+function summarize(pack) {
+  const count = Object.keys(pack.enchantments).length;
+  const tagChanges = Object.keys(pack.enchantmentTags).length +
+    Object.keys(pack.itemTags).filter((t) => t.startsWith("minecraft:enchantable/")).length;
+  return { count, tagChanges };
+}
+
+/* ---------- Modpacks ---------- */
+
+const packLabel = (p) => `${p.mcVersion}${p.loader === "any" ? "" : " " + (LOADERS.find((l) => l.id === p.loader)?.name ?? p.loader)}`;
+
+function packActive() {
+  const p = state.modpack;
+  return !!p && p.mcVersion === state.version && (p.loader === "any" || p.loader === state.loader);
+}
+
+async function importModpack(getInfo, meta) {
+  state.packState = { kind: "importing", message: "Reading the modpack…" };
+  renderPack();
+  try {
+    const info = await getInfo();
+    if (!state.versions.includes(info.mcVersion)) {
+      throw new Error(`This pack is for Minecraft ${info.mcVersion}. The calculator supports ${state.versions.at(-1)} and newer.`);
+    }
+    state.packState = { kind: "importing", message: `Looking up ${info.mods.length} mods on Modrinth…` };
+    renderPack();
+    const known = await describeFiles(info.mods.map((m) => m.sha1).filter(Boolean)).catch(() => ({}));
+    const fileName = (path) => path.split("/").pop().replace(/\.jar$/i, "");
+    const key = `${meta.slug ?? info.name}@${info.version}`;
+    const mods = [
+      ...info.mods.map((m) => ({
+        key: m.sha1 ?? m.path,
+        title: known[m.sha1]?.title ?? fileName(m.path),
+        slug: known[m.sha1]?.slug ?? null,
+        file: { url: m.url, size: m.size, sha1: m.sha1 },
+      })),
+      ...info.overrides.map((path) => ({ key: `override:${key}:${path}`, title: fileName(path), override: path })),
+    ];
+    state.packZip = info.zip;
+    state.modpack = {
+      title: meta.title ?? info.name,
+      icon: meta.icon ?? "",
+      slug: meta.slug ?? null,
+      version: info.version,
+      mcVersion: info.mcVersion,
+      loader: info.loader,
+      mods,
+    };
+    store.set("modpack", state.modpack);
+    state.version = info.mcVersion;
+    state.loader = info.loader;
+    store.set("version", state.version);
+    store.set("loader", state.loader);
+    $("#version").value = state.version;
+    $("#loader").value = state.loader;
+    $("#mod-results").hidden = true;
+    await loadVersion();
+  } catch (err) {
+    const message = err.message === "Not a zip file"
+      ? "That file isn't a modpack. Export your pack as a Modrinth .mrpack file and try again."
+      : err.message || "Couldn't read that modpack";
+    state.packState = { kind: "error", message };
+    renderPack();
+  }
+}
+
+async function loadModpack(token) {
+  const pack = state.modpack;
+  const ps = { kind: "loading", done: 0, total: pack.mods.length, packs: [], failed: [] };
+  state.packState = ps;
+  renderPack();
+  let lastRender = 0;
+  await pool(pack.mods, 8, async (mod) => {
+    try {
+      const parsed = mod.override
+        ? await loadOverride(state.packZip, mod.override, mod.key, mod.title)
+        : mod.file?.url ? await loadPack(mod.file, mod.title) : null;
+      if (!parsed) ps.failed.push({ title: mod.title, why: mod.override ? "bundled in the pack: import it again to read it" : "no download link" });
+      else ps.packs.push({ mod, pack: parsed, ...summarize(parsed) });
+    } catch (err) {
+      ps.failed.push({ title: mod.title, why: err.message });
+    }
+    ps.done++;
+    if (token === state.loadToken && performance.now() - lastRender > 150) {
+      lastRender = performance.now();
+      renderPack();
+    }
+  });
+  if (token !== state.loadToken) return;
+  ps.kind = "ready";
+  rebuild();
+}
+
+function removeModpack() {
+  state.modpack = null;
+  state.packZip = null;
+  state.packState = null;
+  store.set("modpack", null);
+  rebuild();
+}
+
+function renderPack() {
+  const box = $("#pack-box");
+  const p = state.modpack;
+  const ps = state.packState;
+  // Importing a new pack, or an import that failed: show just that message
+  if (!p || ps?.kind === "importing" || ps?.kind === "error") {
+    box.innerHTML = ps?.message
+      ? `<div class="pack"><div class="pack-body"><p class="${ps.kind === "error" ? "mod-meta bad" : "mod-meta"}">${esc(ps.message)}</p></div></div>`
+      : "";
+    return;
+  }
+  const head = `<div class="mod">
+      ${p.icon ? `<img class="mod-icon" src="${esc(p.icon)}" alt="" loading="lazy">` : `<span class="mod-icon"></span>`}
+      <div style="min-width:0">
+        <div class="mod-name">${p.slug ? `<a href="https://modrinth.com/modpack/${esc(p.slug)}" target="_blank" rel="noopener">${esc(p.title)}</a>` : esc(p.title)}</div>
+        <div class="mod-meta">Modpack · ${esc(packLabel(p))} · ${p.mods.length} mods</div>
+      </div>
+      <button class="btn ghost" type="button" data-remove-pack aria-label="Remove ${esc(p.title)}">Remove</button>
+    </div>`;
+  let body;
+  if (!packActive()) {
+    body = `<p>This pack is for ${esc(packLabel(p))}.</p>
+      <button class="btn" type="button" data-switch-pack>Switch to ${esc(packLabel(p))}</button>`;
+  } else if (!ps || ps.kind === "loading" || ps.kind === "importing") {
+    const done = ps?.done ?? 0;
+    const total = ps?.total ?? p.mods.length;
+    body = `<p class="mod-meta">Reading mods… ${done} of ${total}</p>
+      <div class="progress"><span style="width:${total ? Math.round((done / total) * 100) : 0}%"></span></div>`;
+  } else {
+    const changed = ps.packs.filter((x) => x.count || x.tagChanges).sort((a, b) => b.count - a.count || a.mod.title.localeCompare(b.mod.title));
+    const enchants = changed.reduce((s, x) => s + x.count, 0);
+    const what = (x) => [
+      x.count ? `${x.count} enchantment${x.count === 1 ? "" : "s"}` : "",
+      x.tagChanges ? "changes which items or enchantments combine" : "",
+    ].filter(Boolean).join(", ");
+    body = `<p class="mod-meta ok">${enchants} modded enchantment${enchants === 1 ? "" : "s"} from ${changed.length} mod${changed.length === 1 ? "" : "s"}</p>
+      ${changed.length ? `<details><summary>Mods that affect enchanting</summary><ul>
+        ${changed.map((x) => `<li><b>${esc(x.mod.title)}</b>: ${what(x)}</li>`).join("")}
+      </ul></details>` : ""}
+      ${ps.failed.length ? `<details><summary>${ps.failed.length} mod${ps.failed.length === 1 ? "" : "s"} couldn't be read</summary><ul>
+        ${ps.failed.map((f) => `<li><b>${esc(f.title)}</b>: ${esc(f.why)}</li>`).join("")}
+      </ul></details>` : ""}`;
+  }
+  box.innerHTML = `<div class="pack">${head}<div class="pack-body">${body}</div></div>`;
 }
 
 // Mods often say "goes on #c:..." items. Those common tags are defined by the loader,
@@ -130,6 +285,9 @@ async function loadCommonTags() {
 function rebuild() {
   const packs = [];
   if (state.common?.kind === "ready") packs.push(state.common.pack);
+  if (packActive() && state.packState?.kind === "ready") {
+    for (const x of state.packState.packs) packs.push(x.pack);
+  }
   for (const mod of state.mods) {
     const s = state.status.get(mod.id);
     if (s?.kind === "ready") packs.push(s.pack);
@@ -144,6 +302,7 @@ function rebuild() {
     if (!state.registry.enchantments.has(id)) state.picks.delete(id);
   }
   renderMods();
+  renderPack();
   renderCommon();
   renderItems();
   renderEnchantments();
@@ -162,10 +321,26 @@ function runSearch() {
   const box = $("#mod-results");
   box.hidden = false;
   box.innerHTML = `<div class="empty">Searching…</div>`;
-  searchMods(query || "enchant", state.version, state.loader, searchAbort.signal)
+  const packs = state.searchMode === "packs";
+  const request = packs
+    ? searchModpacks(query, state.versions, searchAbort.signal)
+    : searchMods(query || "enchant", state.version, state.loader, searchAbort.signal);
+  request
     .then((hits) => {
       if (!hits.length) {
-        box.innerHTML = `<div class="empty">No mods found for ${esc(state.version)}.</div>`;
+        box.innerHTML = `<div class="empty">${packs ? "No 1.21+ modpacks found." : `No mods found for ${esc(state.version)}.`}</div>`;
+        return;
+      }
+      if (packs) {
+        box.innerHTML = hits.map((h) => `<div class="result">
+          ${h.icon_url ? `<img class="mod-icon" src="${esc(h.icon_url)}" alt="" loading="lazy">` : `<span class="mod-icon"></span>`}
+          <div style="min-width:0">
+            <div class="mod-name">${esc(h.title)}</div>
+            <div class="mod-meta">by ${esc(h.author)} · ${fmt(h.downloads)} downloads</div>
+          </div>
+          <button class="btn" type="button" data-import="${esc(h.project_id)}" data-slug="${esc(h.slug)}"
+            data-title="${esc(h.title)}" data-icon="${esc(h.icon_url ?? "")}">Import</button>
+        </div>`).join("");
         return;
       }
       box.innerHTML = hits.map((h) => {
@@ -204,7 +379,7 @@ function renderMods() {
   $("#mod-list").innerHTML = state.mods.map((m) => {
     const s = state.status.get(m.id) ?? { kind: "loading", progress: 0 };
     let meta;
-    if (s.kind === "loading") meta = `<div class="mod-meta">Reading mod file…</div><div class="progress"><span style="width:${Math.round((s.progress ?? 0) * 100)}%"></span></div>`;
+    if (s.kind === "loading") meta = `<div class="mod-meta">Reading mod file…</div>`;
     else if (s.kind === "ready") {
       const what = s.count
         ? `${s.count} enchantment${s.count === 1 ? "" : "s"}`
@@ -440,7 +615,45 @@ function bindEvents() {
     if (!e.target.closest(".search")) $("#mod-results").hidden = true;
   });
 
+  document.querySelectorAll(".seg [data-mode]").forEach((b) => b.addEventListener("click", () => {
+    state.searchMode = b.dataset.mode;
+    document.querySelectorAll(".seg [data-mode]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+    const packs = state.searchMode === "packs";
+    search.placeholder = packs ? "Search Modrinth modpacks…" : "Search Modrinth mods…";
+    $("#upload-row").hidden = !packs;
+    search.focus();
+  }));
+  $("#pack-file").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (file) importModpack(() => readModpack(file), {});
+  });
+  $("#pack-box").addEventListener("click", (e) => {
+    if (e.target.closest("[data-remove-pack]")) removeModpack();
+    if (e.target.closest("[data-switch-pack]")) {
+      state.version = state.modpack.mcVersion;
+      if (state.modpack.loader !== "any") state.loader = state.modpack.loader;
+      store.set("version", state.version);
+      store.set("loader", state.loader);
+      $("#version").value = state.version;
+      $("#loader").value = state.loader;
+      loadVersion();
+    }
+  });
+
   $("#mod-results").addEventListener("click", (e) => {
+    const imp = e.target.closest("[data-import]");
+    if (imp) {
+      const meta = { slug: imp.dataset.slug, title: imp.dataset.title, icon: imp.dataset.icon };
+      $("#mod-results").hidden = true;
+      importModpack(async () => {
+        const file = await findModpackFile(imp.dataset.import, state.versions);
+        if (!file) throw new Error(`${meta.title} has no version for Minecraft 1.21 or newer.`);
+        const info = await readModpack(file);
+        return { ...info, version: info.version || file.versionNumber };
+      }, meta);
+      return;
+    }
     const b = e.target.closest("[data-add]");
     if (!b) return;
     addMod({ id: b.dataset.add, slug: b.dataset.slug, title: b.dataset.title, icon: b.dataset.icon });

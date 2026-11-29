@@ -7,7 +7,6 @@
   <meta name="description" content="Find the cheapest anvil order for Minecraft enchantments, including enchantments from Modrinth mods.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='2' width='12' height='12' rx='2' fill='%237c5cff'/%3E%3Cpath d='M5 11 11 5M8 4.5v2M11.5 8h-2' stroke='%23fff' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/style.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
@@ -36,12 +35,19 @@
       <section class="card" aria-labelledby="mods-title">
         <div class="card-head">
           <h2 id="mods-title">Mods</h2>
-          <span class="hint">From Modrinth, 1.21+ enchantments</span>
+          <div class="seg" role="group" aria-label="Search for">
+            <button type="button" data-mode="mods" aria-pressed="true">Mods</button>
+            <button type="button" data-mode="packs" aria-pressed="false">Modpacks</button>
+          </div>
         </div>
         <div class="search">
-          <input id="mod-search" type="search" placeholder="Search Modrinth mods…" autocomplete="off" aria-label="Search Modrinth mods">
+          <input id="mod-search" type="search" placeholder="Search Modrinth mods…" autocomplete="off" aria-label="Search Modrinth">
           <div id="mod-results" class="results" hidden></div>
         </div>
+        <p id="upload-row" class="upload-row" hidden>
+          or <label class="link-btn upload">upload a .mrpack file<input id="pack-file" type="file" accept=".mrpack,.zip"></label>
+        </p>
+        <div id="pack-box"></div>
         <ul id="mod-list" class="mod-list"></ul>
         <p id="common-tags" class="fineprint" hidden></p>
       </section>

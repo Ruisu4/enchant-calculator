@@ -13,6 +13,9 @@ export function titleCase(id) {
     .join(" ");
 }
 
+// Minecraft text can contain § formatting codes (colors, bold): drop them for display
+const plain = (s) => (typeof s === "string" ? s.replace(/§./g, "").trim() : s);
+
 const refOf = (entry) => (typeof entry === "string" ? entry : entry?.id);
 const asList = (ref) => (ref == null ? [] : Array.isArray(ref) ? ref : [ref]);
 
@@ -35,9 +38,9 @@ export class Registry {
     for (const [id, v] of Object.entries(vanilla.enchantmentTags)) this.enchantmentTags.set(id, [...v]);
 
     for (const pack of packs) {
-      for (const [id, name] of Object.entries(pack.names ?? {})) this.names.set(id, name);
+      for (const [id, name] of Object.entries(pack.names ?? {})) this.names.set(id, plain(name));
       for (const [id, e] of Object.entries(pack.enchantments ?? {})) {
-        this.enchantments.set(id, { id, ...e, name: e.name ?? titleCase(id), source: pack.source });
+        this.enchantments.set(id, { id, ...e, name: plain(e.name) || titleCase(id), source: pack.source });
       }
       mergeTags(this.itemTags, pack.itemTags);
       mergeTags(this.enchantmentTags, pack.enchantmentTags);
