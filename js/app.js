@@ -413,19 +413,32 @@ function renderCommon() {
 
 function renderItems() {
   const filter = $("#item-filter").value.trim().toLowerCase();
-  const all = [{ id: BOOK, name: "Enchanted Book" }, ...state.registry.itemList()];
-  const shown = all.filter((i) => !filter || i.name.toLowerCase().includes(filter) || i.id.includes(filter));
-  $("#item-count").textContent = `${all.length} items`;
+  const groups = [
+    { id: BOOK, name: "Enchanted Book", members: [{ id: BOOK, name: "Enchanted Book" }] },
+    ...state.registry.itemGroups(),
+  ];
+  const matches = (g) =>
+    !filter || g.name.toLowerCase().includes(filter) ||
+    g.members.some((m) => m.name.toLowerCase().includes(filter) || m.id.includes(filter));
+  const shown = groups.filter(matches);
+  const total = groups.reduce((s, g) => s + g.members.length, 0) - 1;
+  $("#item-count").textContent = `${groups.length - 1} kinds · ${total} items`;
   $("#item-list").innerHTML = shown.length
-    ? shown.map((i) => {
-        const ns = i.id.includes(":") ? i.id.split(":")[0] : "";
-        return `<button class="item" type="button" role="option" data-item="${esc(i.id)}" aria-selected="${i.id === state.item}" title="${esc(i.id)}">${esc(i.name)}${ns && ns !== "minecraft" ? `<span class="ns">${esc(ns)}</span>` : ""}</button>`;
+    ? shown.map((g) => {
+        const spaces = [...new Set(g.members.map((m) => m.id.split(":")[0]))];
+        const ns = spaces.length === 1 && spaces[0] !== "minecraft" && g.id !== BOOK ? spaces[0] : "";
+        const many = g.members.length > 1;
+        const tip = many ? `Any of: ${g.members.map((m) => m.name).join(", ")}` : g.id;
+        const selected = g.members.some((m) => m.id === state.item);
+        return `<button class="item" type="button" role="option" data-item="${esc(g.id)}" aria-selected="${selected}" title="${esc(tip)}">${esc(g.name)}${many ? `<span class="ns">×${g.members.length}</span>` : ""}${ns ? `<span class="ns">${esc(ns)}</span>` : ""}</button>`;
       }).join("")
     : `<p class="placeholder">No items match “${esc(filter)}”.</p>`;
 }
 
 function selectItem(id) {
   if (id === state.item) return;
+  // Clicking the group that's already picked (via another member) shouldn't reset choices
+  if (id !== BOOK && state.registry.groupOf(id)?.members.some((m) => m.id === state.item)) return;
   state.item = id;
   state.picks.clear();
   store.set("item", id);
@@ -475,7 +488,7 @@ function renderEnchantments() {
     list.innerHTML = `<p class="placeholder">Pick an item to see its enchantments.</p>`;
     return;
   }
-  $("#ench-title").textContent = `Enchantments for ${state.registry.nameOf(state.item)}`;
+  $("#ench-title").textContent = `Enchantments for ${state.registry.labelOf(state.item)}`;
   const { sure, unsure } = state.registry.enchantmentsFor(state.item);
   let html = sure.map(enchRow).join("") || `<p class="placeholder">No enchantments go on this item.</p>`;
   if (unsure.length) {
@@ -527,7 +540,7 @@ function calculate() {
     box.innerHTML = `<p class="placeholder">Pick at least two enchantments to combine into one book.</p>`;
     return;
   }
-  pending = { picks, isBook, itemName: state.registry.nameOf(state.item), priorWork: state.priorWork, creative: state.creative };
+  pending = { picks, isBook, itemName: state.registry.labelOf(state.item), priorWork: state.priorWork, creative: state.creative };
   box.innerHTML = `<p class="spinner">Working out the best order…</p>`;
   worker.postMessage({
     id: ++jobId,
