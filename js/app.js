@@ -1,7 +1,7 @@
 import { Registry, BOOK } from "./registry.js";
 import {
   searchMods, searchModpacks, findFile, findModpackFile, loadPack, readModpack, describeFiles,
-  loadOverride, pool, LOADERS,
+  loadOverride, loadLocalJar, cachedPack, pool, LOADERS,
 } from "./modrinth.js";
 import { toSteps, bookMultiplier, MAX_BOOKS } from "./optimizer.js";
 
@@ -123,11 +123,135 @@ function summarize(pack) {
 
 /* ---------- Modpacks ---------- */
 
-const packLabel = (p) => `${p.mcVersion}${p.loader === "any" ? "" : " " + (LOADERS.find((l) => l.id === p.loader)?.name ?? p.loader)}`;
+const packLabel = (p) => p.mcVersion
+  ? `${p.mcVersion}${p.loader === "any" ? "" : " " + (LOADERS.find((l) => l.id === p.loader)?.name ?? p.loader)}`
+  : "version not detected";
 
+// A pack with no known version (a bare mods folder) follows whatever version is selected
 function packActive() {
   const p = state.modpack;
-  return !!p && p.mcVersion === state.version && (p.loader === "any" || p.loader === state.loader);
+  if (!p) return false;
+  if (!p.mcVersion) return true;
+  return p.mcVersion === state.version && (p.loader === "any" || p.loader === state.loader);
+}
+
+/* ---------- Mods folders (CurseForge, Prism, any launcher) ---------- */
+
+const FOLDER_LOADERS = [
+  [/^neoforge/i, "neoforge"], [/^forge/i, "forge"], [/^fabric/i, "fabric"], [/^quilt/i, "quilt"],
+];
+const PRISM_LOADERS = {
+  "net.neoforged": "neoforge", "net.minecraftforge": "forge",
+  "net.fabricmc.fabric-loader": "fabric", "org.quiltmc.quilt-loader": "quilt",
+};
+
+// Reads the launcher's instance file, if the user picked the whole instance folder
+async function detectInstance(files) {
+  const byName = (n) => files.find((f) => f.webkitRelativePath.split("/").length === 2 && f.name === n);
+  try {
+    const cf = byName("minecraftinstance.json");
+    if (cf) {
+      const j = JSON.parse(await cf.text());
+      const loaderName = j.baseModLoader?.name ?? "";
+      return {
+        mcVersion: j.gameVersion ?? j.baseModLoader?.minecraftVersion ?? null,
+        loader: FOLDER_LOADERS.find(([re]) => re.test(loaderName))?.[1] ?? null,
+        title: j.name ?? null,
+      };
+    }
+    const prism = byName("mmc-pack.json");
+    if (prism) {
+      const comps = JSON.parse(await prism.text()).components ?? [];
+      const mc = comps.find((c) => c.uid === "net.minecraft");
+      const ld = comps.find((c) => PRISM_LOADERS[c.uid]);
+      return { mcVersion: mc?.version ?? null, loader: ld ? PRISM_LOADERS[ld.uid] : null, title: null };
+    }
+  } catch {
+    /* unreadable instance file: fall back to what the mods say */
+  }
+  return null;
+}
+
+async function importFolder(fileList) {
+  const all = [...fileList];
+  const root = all[0]?.webkitRelativePath.split("/")[0] ?? "Mods folder";
+  // Picked an instance folder: use its mods/ subfolder. Picked mods/ itself: use the jars in it.
+  const inMods = all.filter((f) => /(^|\/)mods\/[^/]+\.jar$/i.test(f.webkitRelativePath));
+  const jars = (inMods.length ? inMods : all.filter((f) => f.webkitRelativePath.split("/").length === 2 && /\.jar$/i.test(f.name)));
+  if (!jars.length) {
+    state.packState = { kind: "error", message: "No mod jars found. Pick the instance folder or its mods folder." };
+    return renderPack();
+  }
+
+  const parsed = [];
+  const failed = [];
+  let done = 0;
+  state.packState = { kind: "importing", message: `Reading ${jars.length} mods from your disk…` };
+  renderPack();
+  await pool(jars, 6, async (file) => {
+    try {
+      parsed.push({ file, ...(await loadLocalJar(file)) });
+    } catch (err) {
+      failed.push(file.name);
+    }
+    done++;
+    if (done % 10 === 0) {
+      state.packState = { kind: "importing", message: `Reading mods… ${done} of ${jars.length}` };
+      renderPack();
+    }
+  });
+
+  // Version and loader: the launcher's instance file if there is one, else what most mods say
+  const instance = await detectInstance(all);
+  const vote = (values) => {
+    const counts = new Map();
+    for (const v of values) if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  };
+  let mcVersion = instance?.mcVersion ?? null;
+  if (!mcVersion) {
+    const guess = vote(parsed.map((p) => p.pack.meta?.mc));
+    mcVersion = state.versions.includes(guess) ? guess : null;
+  }
+  const loader = instance?.loader ?? vote(parsed.map((p) => p.pack.meta?.loader)) ?? "any";
+  if (mcVersion && !state.versions.includes(mcVersion)) {
+    state.packState = {
+      kind: "error",
+      message: `This instance is for Minecraft ${mcVersion}. The calculator supports ${state.versions.at(-1)} and newer.`,
+    };
+    return renderPack();
+  }
+
+  state.packZip = null;
+  state.modpack = {
+    kind: "folder",
+    title: instance?.title ?? (root.toLowerCase() === "mods" ? "Mods folder" : root),
+    icon: "",
+    slug: null,
+    version: "",
+    mcVersion,
+    loader,
+    mods: [
+      ...parsed.map((p) => ({
+        key: p.key,
+        title: p.pack.meta?.name ?? p.file.name.replace(/\.jar$/i, ""),
+        local: true,
+      })),
+      ...failed.map((name) => ({ key: `failed:${name}`, title: name.replace(/\.jar$/i, ""), local: true })),
+    ],
+  };
+  store.set("modpack", state.modpack);
+  if (mcVersion) {
+    state.version = mcVersion;
+    store.set("version", state.version);
+    $("#version").value = state.version;
+  }
+  if (loader !== "any") {
+    state.loader = loader;
+    store.set("loader", state.loader);
+    $("#loader").value = state.loader;
+  }
+  await loadVersion();
 }
 
 async function importModpack(getInfo, meta) {
@@ -190,8 +314,15 @@ async function loadModpack(token) {
     try {
       const parsed = mod.override
         ? await loadOverride(state.packZip, mod.override, mod.key, mod.title)
+        : mod.local ? await cachedPack(mod.key, mod.title)
         : mod.file?.url ? await loadPack(mod.file, mod.title) : null;
-      if (!parsed) ps.failed.push({ title: mod.title, why: mod.override ? "bundled in the pack: import it again to read it" : "no download link" });
+      if (!parsed) {
+        const why = mod.key.startsWith("failed:") ? "not a readable jar"
+          : mod.local ? "open the folder again to read it"
+          : mod.override ? "bundled in the pack: import it again to read it"
+          : "no download link";
+        ps.failed.push({ title: mod.title, why });
+      }
       else ps.packs.push({ mod, pack: parsed, ...summarize(parsed) });
     } catch (err) {
       ps.failed.push({ title: mod.title, why: err.message });
@@ -230,7 +361,7 @@ function renderPack() {
       ${p.icon ? `<img class="mod-icon" src="${esc(p.icon)}" alt="" loading="lazy">` : `<span class="mod-icon"></span>`}
       <div style="min-width:0">
         <div class="mod-name">${p.slug ? `<a href="https://modrinth.com/modpack/${esc(p.slug)}" target="_blank" rel="noopener">${esc(p.title)}</a>` : esc(p.title)}</div>
-        <div class="mod-meta">Modpack · ${esc(packLabel(p))} · ${p.mods.length} mods</div>
+        <div class="mod-meta">${p.kind === "folder" ? "Mods folder" : "Modpack"} · ${esc(packLabel(p))} · ${p.mods.length} mods</div>
       </div>
       <button class="btn ghost" type="button" data-remove-pack aria-label="Remove ${esc(p.title)}">Remove</button>
     </div>`;
@@ -640,6 +771,10 @@ function bindEvents() {
     const file = e.target.files[0];
     e.target.value = "";
     if (file) importModpack(() => readModpack(file), {});
+  });
+  $("#pack-folder").addEventListener("change", (e) => {
+    const files = e.target.files;
+    if (files.length) importFolder(files).finally(() => { e.target.value = ""; });
   });
   $("#pack-box").addEventListener("click", (e) => {
     if (e.target.closest("[data-remove-pack]")) removeModpack();
