@@ -1,34 +1,34 @@
 :root {
-  --bg: #f4f3f8;
+  --bg: #f3f4f5;
   --surface: #ffffff;
-  --surface-2: #f0eef6;
-  --border: #e2dfec;
-  --text: #1c1a24;
-  --muted: #6a6578;
-  --accent: #6b4ff0;
-  --accent-soft: #ece8ff;
+  --surface-2: #eef0f2;
+  --border: #dde0e4;
+  --text: #1a1c1f;
+  --muted: #62676e;
+  --accent: #15558f;
+  --accent-soft: #e2edf7;
   --accent-text: #ffffff;
   --xp: #3f8f12;
   --xp-soft: #e8f5dd;
   --warn: #b4540a;
   --warn-soft: #fff1e3;
   --danger: #c0352b;
-  --shadow: 0 1px 2px rgb(20 16 40 / 6%), 0 4px 16px rgb(20 16 40 / 5%);
+  --shadow: 0 1px 2px rgb(16 18 20 / 6%), 0 4px 16px rgb(16 18 20 / 5%);
   --radius: 12px;
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #111018;
-    --surface: #1a1824;
-    --surface-2: #232031;
-    --border: #2f2b40;
-    --text: #ece9f5;
-    --muted: #9c96ad;
-    --accent: #9a85ff;
-    --accent-soft: #2b2552;
-    --accent-text: #120e26;
+    --bg: #111213;
+    --surface: #1a1b1d;
+    --surface-2: #232528;
+    --border: #2e3135;
+    --text: #ebedef;
+    --muted: #9a9fa6;
+    --accent: #5b9bd5;
+    --accent-soft: #16283a;
+    --accent-text: #0a1420;
     --xp: #8ee05a;
     --xp-soft: #1f2e17;
     --warn: #f3a65a;
@@ -40,15 +40,15 @@
 }
 
 :root[data-theme="dark"] {
-  --bg: #111018;
-  --surface: #1a1824;
-  --surface-2: #232031;
-  --border: #2f2b40;
-  --text: #ece9f5;
-  --muted: #9c96ad;
-  --accent: #9a85ff;
-  --accent-soft: #2b2552;
-  --accent-text: #120e26;
+  --bg: #111213;
+  --surface: #1a1b1d;
+  --surface-2: #232528;
+  --border: #2e3135;
+  --text: #ebedef;
+  --muted: #9a9fa6;
+  --accent: #5b9bd5;
+  --accent-soft: #16283a;
+  --accent-text: #0a1420;
   --xp: #8ee05a;
   --xp-soft: #1f2e17;
   --warn: #f3a65a;
@@ -91,11 +91,8 @@ a { color: var(--accent); }
   width: 38px;
   height: 38px;
   flex: none;
-  border-radius: 10px;
-  background:
-    linear-gradient(135deg, transparent 46%, rgb(255 255 255 / 85%) 46% 54%, transparent 54%),
-    linear-gradient(135deg, #8b6cff, #5a3fd8);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-radius: 6px;
+  image-rendering: pixelated;
 }
 h1 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
 .brand p { margin: 0; color: var(--muted); font-size: 13px; }
