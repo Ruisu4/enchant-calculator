@@ -1,6 +1,8 @@
 // Merges vanilla data with enchantments read from mods and answers
 // "which enchantments go on this item" and "do these two conflict".
 
+import { VANILLA_DESCRIPTIONS } from "./descriptions.js";
+
 export const BOOK = "@book"; // pseudo item: combine books into one book
 
 export function titleCase(id) {
@@ -44,6 +46,14 @@ export class Registry {
       }
       mergeTags(this.itemTags, pack.itemTags);
       mergeTags(this.enchantmentTags, pack.enchantmentTags);
+    }
+
+    // Descriptions: the enchantment's own mod first, then any mod that describes it
+    // (like Enchantment Descriptions), then our built-in vanilla ones.
+    const described = {};
+    for (const pack of packs) Object.assign(described, pack.descriptions ?? {});
+    for (const e of this.enchantments.values()) {
+      e.desc = plain(e.desc) || plain(described[e.id]) || VANILLA_DESCRIPTIONS[e.id] || null;
     }
 
     this._itemCache = new Map();

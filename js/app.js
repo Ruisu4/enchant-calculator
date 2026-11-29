@@ -603,10 +603,13 @@ function enchRow(e) {
   } else {
     levels = `<input class="lvl-input" type="number" min="0" max="${e.max}" value="${level || ""}" placeholder="0–${e.max}" data-ench-input="${esc(e.id)}" ${blocker ? "disabled" : ""} aria-label="${esc(e.name)} level">`;
   }
-  return `<div class="ench ${level ? "on" : ""} ${blocker ? "blocked" : ""}">
+  // The description shows as a tooltip on hover/focus, and inline on touch screens
+  const desc = e.desc ? `<span class="ench-desc">${esc(e.desc)}</span>` : "";
+  return `<div class="ench ${level ? "on" : ""} ${blocker ? "blocked" : ""}"${e.desc ? ` data-desc="${esc(e.desc)}"` : ""}>
     <button class="ench-name" type="button" data-toggle="${esc(e.id)}" ${blocker ? "disabled" : ""}>
       <strong>${esc(e.name)}</strong>${source}
       <span class="ench-sub">${sub}</span>
+      ${desc}
     </button>
     <div class="levels">${levels}</div>
   </div>`;
