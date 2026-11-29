@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Enchant Calculator</title>
+  <meta name="description" content="Find the cheapest anvil order for Minecraft enchantments, including enchantments from Modrinth mods.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='2' width='12' height='12' rx='2' fill='%237c5cff'/%3E%3Cpath d='M5 11 11 5M8 4.5v2M11.5 8h-2' stroke='%23fff' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1>Enchant Calculator</h1>
+          <p>The cheapest anvil order for vanilla and modded enchantments</p>
+        </div>
+      </div>
+      <div class="setup">
+        <label>Version
+          <select id="version"></select>
+        </label>
+        <label>Loader
+          <select id="loader"></select>
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap layout">
+    <div class="col">
+      <section class="card" aria-labelledby="mods-title">
+        <div class="card-head">
+          <h2 id="mods-title">Mods</h2>
+          <span class="hint">From Modrinth, 1.21+ enchantments</span>
+        </div>
+        <div class="search">
+          <input id="mod-search" type="search" placeholder="Search Modrinth mods…" autocomplete="off" aria-label="Search Modrinth mods">
+          <div id="mod-results" class="results" hidden></div>
+        </div>
+        <ul id="mod-list" class="mod-list"></ul>
+        <p id="common-tags" class="fineprint" hidden></p>
+      </section>
+
+      <section class="card" aria-labelledby="item-title">
+        <div class="card-head">
+          <h2 id="item-title">Item</h2>
+          <span class="hint" id="item-count"></span>
+        </div>
+        <input id="item-filter" type="search" placeholder="Filter items…" autocomplete="off" aria-label="Filter items">
+        <div id="item-list" class="item-list" role="listbox" aria-label="Items"></div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="card" aria-labelledby="ench-title">
+        <div class="card-head">
+          <h2 id="ench-title">Enchantments</h2>
+          <button id="clear" class="link-btn" type="button">Clear</button>
+        </div>
+        <div id="ench-list" class="ench-list"></div>
+        <div class="options">
+          <label>Item's prior anvil uses
+            <select id="prior-work"></select>
+          </label>
+          <label class="check">
+            <input id="creative" type="checkbox">
+            Creative mode (allow steps over 39 levels)
+          </label>
+        </div>
+      </section>
+
+      <section class="card result-card" aria-labelledby="result-title" aria-live="polite">
+        <div class="card-head">
+          <h2 id="result-title">Best order</h2>
+        </div>
+        <div id="result"></div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="wrap site-footer">
+    <p>Vanilla data from <a href="https://github.com/misode/mcmeta">mcmeta</a>, mods from <a href="https://modrinth.com">Modrinth</a>. Mods are read in your browser and nothing is uploaded.</p>
+    <p>Not an official Minecraft product. Not approved by or associated with Mojang, Microsoft or Modrinth.</p>
+  </footer>
+</body>
+</html>
