@@ -1,0 +1,1 @@
+{"type":"module","private":true,"scripts":{"build:data":"node scripts/build-vanilla.mjs","test":"node scripts/test-optimizer.mjs"}}
