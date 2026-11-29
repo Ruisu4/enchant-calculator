@@ -3,7 +3,7 @@ import { Zip, UrlSource, BlobSource, decodeText } from "./zip.js";
 import { cacheGet, cacheSet } from "./cache.js";
 
 const API = "https://api.modrinth.com/v2";
-const PARSER = "v2"; // bump when the parsed shape changes, so old cache entries are ignored
+const PARSER = "v3"; // bump when the parsed shape changes, so old cache entries are ignored
 
 export const LOADERS = [
   { id: "fabric", name: "Fabric" },
@@ -96,6 +96,7 @@ export async function parseZip(zip) {
   const out = { enchantments: {}, itemTags: {}, enchantmentTags: {}, names: {} };
   const raw = {};
   const langs = [];
+  out.meta = await readMeta(zip);
   await collect(zip, out, raw, langs, 0);
 
   // Only download language files when this jar has something worth naming
@@ -169,6 +170,60 @@ async function collect(zip, out, raw, langs, depth) {
       /* unreadable nested jar: skip it */
     }
   }
+}
+
+const META_FILES = {
+  "fabric.mod.json": "fabric",
+  "quilt.mod.json": "quilt",
+  "META-INF/neoforge.mods.toml": "neoforge",
+  "META-INF/mods.toml": "forge",
+};
+
+/** The mod's display name, loader and the Minecraft version it says it needs. */
+async function readMeta(zip) {
+  const file = Object.keys(META_FILES).find((f) => zip.entries.has(f));
+  if (!file) return null;
+  const text = await zip.readText(file).catch(() => null);
+  if (!text) return null;
+  const meta = { loader: META_FILES[file], name: null, mc: null };
+  if (file.endsWith(".json")) {
+    const j = parseJson(text) ?? {};
+    const info = j.quilt_loader?.metadata ?? j;
+    meta.name = typeof info.name === "string" ? info.name : null;
+    const deps = j.depends ?? {};
+    const dep = Array.isArray(j.quilt_loader?.depends)
+      ? j.quilt_loader.depends.find((d) => d?.id === "minecraft")?.versions
+      : deps.minecraft;
+    meta.mc = lowestVersion(Array.isArray(dep) ? dep.join(" ") : dep);
+  } else {
+    meta.name = /^\s*displayName\s*=\s*"([^"]+)"/m.exec(text)?.[1] ?? null;
+    const block = /modId\s*=\s*"minecraft"[\s\S]*?versionRange\s*=\s*"([^"]+)"/.exec(text);
+    meta.mc = lowestVersion(block?.[1]);
+  }
+  return meta;
+}
+
+// ">=1.21.1", "~1.21", "[1.21.1,1.22)" -> the first version mentioned
+function lowestVersion(s) {
+  if (typeof s !== "string") return null;
+  return /(\d+\.\d+(?:\.\d+)?)/.exec(s)?.[1] ?? null;
+}
+
+/** Parses a jar from the user's disk, cached by name, size and date. */
+export async function loadLocalJar(file) {
+  const key = `${PARSER}:local:${file.name}:${file.size}:${file.lastModified}`;
+  let pack = await cacheGet(key);
+  if (!pack) {
+    pack = await parseZip(await Zip.open(new BlobSource(file)));
+    await cacheSet(key, pack);
+  }
+  return { key, pack };
+}
+
+/** Parsed data cached earlier under `key` (local jars can't be re-read after a reload). */
+export async function cachedPack(key, source) {
+  const pack = await cacheGet(key);
+  return pack ? { ...pack, source } : null;
 }
 
 function componentText(c, lang) {

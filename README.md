@@ -8,7 +8,12 @@ enchantments added by mods on [Modrinth](https://modrinth.com). Live at **https:
   allowed items and conflicts straight from its jar.
 - **Modpacks:** search Modrinth modpacks or upload a `.mrpack` file. The calculator switches to
   the pack's Minecraft version and loader and reads every mod at the exact version the pack
-  pins, including jars bundled in the pack's overrides folder. CurseForge packs aren't supported.
+  pins, including jars bundled in the pack's overrides folder.
+- **Mods folders:** open an instance folder or `mods` folder from any launcher (CurseForge,
+  Prism, MultiMC, a server). The jars are read locally and never uploaded. The version and
+  loader come from CurseForge's `minecraftinstance.json` or Prism's `mmc-pack.json`, or are
+  guessed from the mods themselves. This is how CurseForge packs are supported, since
+  CurseForge's API needs a private key.
 - Everything runs in the browser and nothing is uploaded; there is no server. Jars over 4 MB
   are read with HTTP range requests, so only the enchantment, tag and language files inside
   them are downloaded. A 300-mod pack imports in about 20 seconds, and parsed mods are
